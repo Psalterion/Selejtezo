@@ -188,15 +188,16 @@ def evaluate_sow(row, params):
             status = "SELEJT"
             reasons.append(f"2. ellő gyenge ({live[0]} → {last_live})")
 
-    # 4. Élveszületés trend szabály
-    if parity >= 2 and drop <= -params["max_drop"]:
-        status = "SELEJT"
-        reasons.append(f"Erős zuhanás ({drop:+.1f} malac saját átlaghoz)")
-
-    if parity >= 3:
-        if consec_drops >= params["min_consec_drops"] and slope is not None and slope <= -params["min_neg_slope"]:
+    # 4. Élveszületés trend szabály (csak ha az utolsó ellés a védelmi küszöbön vagy alatta van)
+    if last_live <= params["trend_max_last"]:
+        if parity >= 2 and drop <= -params["max_drop"]:
             status = "SELEJT"
-            reasons.append(f"Romló trend ({consec_drops}x csökkenés, meredekség: {slope})")
+            reasons.append(f"Erős zuhanás ({drop:+.1f} malac saját átlaghoz)")
+
+        if parity >= 3:
+            if consec_drops >= params["min_consec_drops"] and slope is not None and slope <= -params["min_neg_slope"]:
+                status = "SELEJT"
+                reasons.append(f"Romló trend ({consec_drops}x csökkenés, meredekség: {slope})")
 
     return {
         "Paritás": parity,
@@ -229,6 +230,13 @@ p2_strict_rising = st.sidebar.checkbox(
 )
 
 st.sidebar.subheader("3. Élveszületés trend")
+trend_max_last = st.sidebar.number_input(
+    "Védelmi küszöb (csak ha utolsó élő <=)",
+    min_value=10,
+    max_value=22,
+    value=15,
+    help="Ha az utolsó ellés ennél nagyobb, a trend/zuhanás szabály nem jelöli selejtnek."
+)
 max_drop = st.sidebar.slider("Zuhanás küszöb (utolsó vs korábbi átlag)", 2.0, 10.0, 4.5, 0.5)
 trend_window = st.sidebar.selectbox("Trend vizsgálati ablak (utolsó N ellés)", [3, 4], index=0)
 min_consec_drops = st.sidebar.number_input("Egymást követő csökkenések száma", min_value=2, max_value=4, value=2)
@@ -241,6 +249,7 @@ params = {
     "p1_min": p1_min,
     "p2_min": p2_min,
     "p2_strict_rising": p2_strict_rising,
+    "trend_max_last": trend_max_last,
     "max_drop": max_drop,
     "trend_window": trend_window,
     "min_consec_drops": min_consec_drops,
