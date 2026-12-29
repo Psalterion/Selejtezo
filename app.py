@@ -18,8 +18,10 @@ def extract_sow_data_from_page(page, page_num):
     top_words = [w for w in words if w["top"] < page.height * 0.25]
     sow_id = f"Ismeretlen (oldal {page_num})"
     if top_words:
-        # Keresünk számot / azonosítót a legnagyobb betűmérettel
-        candidates = [w for w in top_words if re.match(r"^[A-Za-z0-9\-/]+$", w["text"]) and any(c.isdigit() for c in w["text"])]
+        candidates = [
+            w for w in top_words
+            if re.match(r"^[A-Za-z0-9\-/]+$", w["text"]) and any(c.isdigit() for c in w["text"])
+        ]
         if candidates:
             biggest = max(candidates, key=lambda w: w["size"])
             sow_id = biggest["text"]
@@ -38,7 +40,6 @@ def extract_sow_data_from_page(page, page_num):
         elif txt == "Ha" and header_fialas and abs(w["top"] - header_fialas["top"]) < 10:
             header_ha = w
 
-    # Ha esetleg más sorrendben jönnének a szavak
     if header_fialas and not header_elo:
         for w in words:
             if w["text"].strip() == "Élő" and abs(w["top"] - header_fialas["top"]) < 10:
@@ -68,7 +69,7 @@ def extract_sow_data_from_page(page, page_num):
     else:
         elo_x_max = header_elo["x1"] + 25
 
-    # Átlag sor Y-koordinátája (alsó határ, ez alatti adatokat ne vegyük fialásnak)
+    # Átlag sor Y-koordinátája (alsó határ)
     atlag_y = page.height
     for w in words:
         if w["text"].strip() == "Átlag" and w["top"] > header_y:
@@ -84,7 +85,6 @@ def extract_sow_data_from_page(page, page_num):
             if fialas_x_min <= x_center <= fialas_x_max and date_pattern.match(w["text"].strip()):
                 farrowing_rows.append(w)
 
-    # Sorba rendezés Y koordináta szerint (időrend)
     farrowing_rows.sort(key=lambda w: w["top"])
 
     # 4. Minden fialási dátumhoz megkeressük a hozzá tartozó Élő értéket
@@ -99,7 +99,6 @@ def extract_sow_data_from_page(page, page_num):
 
     for f_word in farrowing_rows:
         f_y = (f_word["top"] + f_word["bottom"]) / 2
-        # Legközelebbi szám az Élő oszlopban +/- 8 pt toleranciával
         matches = [e for e in elo_candidates if abs(((e["top"] + e["bottom"]) / 2) - f_y) <= 8]
         if matches:
             best_match = min(matches, key=lambda e: abs(((e["top"] + e["bottom"]) / 2) - f_y))
@@ -113,6 +112,18 @@ def extract_sow_data_from_page(page, page_num):
         "Élő_lista": liveborn_list,
         "Utolsó_fialás": farrowing_dates[-1] if farrowing_dates else "",
     }
+
+
+@st.cache_data(show_spinner="PDF feldolgozása...")
+def parse_full_pdf(file_bytes):
+    """Teljes többoldalas PDF egyszeri beolvasása és gyorsítótárazása."""
+    raw_records = []
+    with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+        for idx, page in enumerate(pdf.pages, start=1):
+            rec = extract_sow_data_from_page(page, idx)
+            if rec:
+                raw_records.append(rec)
+    return raw_records
 
 
 def evaluate_sow(row, params):
@@ -138,7 +149,6 @@ def evaluate_sow(row, params):
     prev_avg = float(np.mean(live[:-1])) if parity >= 2 else None
     drop = round(last_live - prev_avg, 2) if prev_avg is not None else 0.0
 
-    # Egymást követő csökkenések száma a végéről visszafelé
     consec_drops = 0
     for i in range(parity - 1, 0, -1):
         if live[i] < live[i - 1]:
@@ -146,7 +156,6 @@ def evaluate_sow(row, params):
         else:
             break
 
-    # Lineáris trend meredeksége az utolsó N (3 vagy 4) fialásra
     slope = None
     if parity >= 3:
         window = live[-params["trend_window"]:]
@@ -172,16 +181,14 @@ def evaluate_sow(row, params):
     # 3. Másod ellő szabály
     if parity == 2:
         if params["p2_strict_rising"]:
-            # 2. ellés < 15 ÉS 1. ellés <= 2. ellés
             cond_p2 = last_live < params["p2_min"] and live[0] <= last_live
         else:
-            # Mindkét ellés < 15
             cond_p2 = last_live < params["p2_min"] and live[0] < params["p2_min"]
         if cond_p2:
             status = "SELEJT"
             reasons.append(f"2. ellő gyenge ({live[0]} → {last_live})")
 
-    # 4. Élveszületés trend szabály (2+ ellőknél zuhanás, 3+ ellőknél sorozat/meredekség)
+    # 4. Élveszületés trend szabály
     if parity >= 2 and drop <= -params["max_drop"]:
         status = "SELEJT"
         reasons.append(f"Erős zuhanás ({drop:+.1f} malac saját átlaghoz)")
@@ -246,18 +253,8 @@ st.title("Koca Selejtező Elemző (Cloudfarms PDF)")
 uploaded_file = st.file_uploader("Töltsd fel a kocakártyákat tartalmazó PDF fájlt", type=["pdf"])
 
 if uploaded_file is not None:
-    raw_records = []
-    with st.spinner("PDF feldolgozása..."):
-        with pdfplumber.open(uploaded_file) as pdf:
-            total_pages = len(pdf.pages)
-            progress = st.progress(0)
-            for idx, page in enumerate(pdf.pages, start=1):
-                rec = extract_sow_data_from_page(page, idx)
-                if rec:
-                    raw_records.append(rec)
-                progress.progress(idx / total_pages)
+    raw_records = parse_full_pdf(uploaded_file.getvalue())
 
-    # Kiértékelés
     rows = []
     for r in raw_records:
         eval_res = evaluate_sow(r, params)
@@ -270,7 +267,6 @@ if uploaded_file is not None:
 
     df = pd.DataFrame(rows)
 
-    # Összesítő metrikák
     selejt_df = df[df["Státusz"] == "SELEJT"].copy()
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Feldolgozott kocák", len(df))
@@ -278,11 +274,9 @@ if uploaded_file is not None:
     c3.metric("Selejtezési arány", f"{(len(selejt_df) / len(df) * 100):.1f}%" if len(df) else "0%")
     c4.metric("Maradó kocák", len(df[df["Státusz"] == "MARAD"]))
 
-    # Szűrő
     view_mode = st.radio("Megjelenítés:", ["Csak SELEJT javasoltak", "Összes koca"], horizontal=True)
     display_df = selejt_df if view_mode == "Csak SELEJT javasoltak" else df
 
-    # Rendezés: legrosszabb zuhanás / paritás elöl
     display_df = display_df.sort_values(
         by=["Státusz", "Paritás", "Zuhanás (utolsó vs előzők)"],
         ascending=[False, False, True],
@@ -291,7 +285,6 @@ if uploaded_file is not None:
 
     st.dataframe(display_df, use_container_width=True, hide_index=True)
 
-    # Excel export
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         selejt_df.to_excel(writer, index=False, sheet_name="Selejt_lista")
@@ -304,7 +297,6 @@ if uploaded_file is not None:
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
-    # Hibakereső nézet, ha valamelyik oldalt nem tudta beolvasni
     errors_df = df[df["Státusz"] == "NINCS FIALÁS"]
     if not errors_df.empty:
         with st.expander(f"Ellenőrzendő / fialás nélküli oldalak ({len(errors_df)} db)"):
