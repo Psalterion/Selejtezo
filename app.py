@@ -149,9 +149,13 @@ def evaluate_sow(row, params):
     prev_avg = round(float(np.mean(live[:-1])), 2) if parity >= 2 else None
     drop = round(last_live - prev_avg, 2) if prev_avg is not None else 0.0
 
+    # Valódi egymást követő csökkenések száma:
+    # A magas szinten történő 1-2 malacos ingadozás (pl. 22 -> 20, ahol még >= 18) nem számít romló trendnek.
     consec_drops = 0
     for i in range(parity - 1, 0, -1):
-        if live[i] < live[i - 1]:
+        diff = live[i - 1] - live[i]
+        is_minor_high_fluctuation = (live[i] >= 18 and diff <= 2)
+        if diff > 0 and not is_minor_high_fluctuation:
             consec_drops += 1
         else:
             break
@@ -190,21 +194,21 @@ def evaluate_sow(row, params):
 
     # 4. Élveszületés trend szabály (csak ha az utolsó ellés a védelmi küszöbön vagy alatta van)
     if last_live <= params["trend_max_last"]:
+        is_protected_dip = (
+            parity <= params["dip_protect_max_parity"]
+            and prev_avg is not None
+            and prev_avg >= params["dip_protect_prev_avg"]
+            and consec_drops <= 1
+        )
+
         if parity >= 2 and drop <= -params["max_drop"]:
-            # Egyszeri dip védelem 1–6. paritású, erős előzményű kocáknál
-            is_protected_dip = (
-                parity <= params["dip_protect_max_parity"]
-                and prev_avg is not None
-                and prev_avg >= params["dip_protect_prev_avg"]
-                and consec_drops == 1
-            )
             if is_protected_dip:
                 reasons.append(f"Védett: egyszeri dip erős előzmény után (előző átlag: {prev_avg})")
             else:
                 status = "SELEJT"
                 reasons.append(f"Erős zuhanás ({drop:+.1f} malac saját átlaghoz)")
 
-        if parity >= 3:
+        if parity >= 3 and not is_protected_dip:
             if consec_drops >= params["min_consec_drops"] and slope is not None and slope <= -params["min_neg_slope"]:
                 status = "SELEJT"
                 reasons.append(f"Romló trend ({consec_drops}x csökkenés, meredekség: {slope})")
@@ -244,7 +248,7 @@ trend_max_last = st.sidebar.number_input(
     "Védelmi küszöb (csak ha utolsó élő <=)",
     min_value=10,
     max_value=22,
-    value=15,
+    value=14,
     help="Ha az utolsó ellés ennél nagyobb, a trend/zuhanás szabály nem jelöli selejtnek."
 )
 dip_protect_max_parity = st.sidebar.number_input(
