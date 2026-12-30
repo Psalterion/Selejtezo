@@ -146,7 +146,7 @@ def evaluate_sow(row, params):
 
     avg_live = round(float(np.mean(live)), 2)
     last_live = live[-1]
-    prev_avg = float(np.mean(live[:-1])) if parity >= 2 else None
+    prev_avg = round(float(np.mean(live[:-1])), 2) if parity >= 2 else None
     drop = round(last_live - prev_avg, 2) if prev_avg is not None else 0.0
 
     consec_drops = 0
@@ -191,8 +191,18 @@ def evaluate_sow(row, params):
     # 4. Élveszületés trend szabály (csak ha az utolsó ellés a védelmi küszöbön vagy alatta van)
     if last_live <= params["trend_max_last"]:
         if parity >= 2 and drop <= -params["max_drop"]:
-            status = "SELEJT"
-            reasons.append(f"Erős zuhanás ({drop:+.1f} malac saját átlaghoz)")
+            # Egyszeri dip védelem 1–6. paritású, erős előzményű kocáknál
+            is_protected_dip = (
+                parity <= params["dip_protect_max_parity"]
+                and prev_avg is not None
+                and prev_avg >= params["dip_protect_prev_avg"]
+                and consec_drops == 1
+            )
+            if is_protected_dip:
+                reasons.append(f"Védett: egyszeri dip erős előzmény után (előző átlag: {prev_avg})")
+            else:
+                status = "SELEJT"
+                reasons.append(f"Erős zuhanás ({drop:+.1f} malac saját átlaghoz)")
 
         if parity >= 3:
             if consec_drops >= params["min_consec_drops"] and slope is not None and slope <= -params["min_neg_slope"]:
@@ -237,6 +247,21 @@ trend_max_last = st.sidebar.number_input(
     value=15,
     help="Ha az utolsó ellés ennél nagyobb, a trend/zuhanás szabály nem jelöli selejtnek."
 )
+dip_protect_max_parity = st.sidebar.number_input(
+    "Egyszeri dip védelem max. paritás (<=)",
+    min_value=2,
+    max_value=8,
+    value=6,
+    help="Eddig a paritásig egyetlen visszaesés nem okoz selejtezést erős előzmény után."
+)
+dip_protect_prev_avg = st.sidebar.number_input(
+    "Egyszeri dip védelem: min. előző átlag",
+    min_value=14.0,
+    max_value=24.0,
+    value=18.0,
+    step=0.5,
+    help="Ha az utolsó ellés előtti átlag legalább ennyi, egyetlen dip még megengedett."
+)
 max_drop = st.sidebar.slider("Zuhanás küszöb (utolsó vs korábbi átlag)", 2.0, 10.0, 4.5, 0.5)
 trend_window = st.sidebar.selectbox("Trend vizsgálati ablak (utolsó N ellés)", [3, 4], index=0)
 min_consec_drops = st.sidebar.number_input("Egymást követő csökkenések száma", min_value=2, max_value=4, value=2)
@@ -250,6 +275,8 @@ params = {
     "p2_min": p2_min,
     "p2_strict_rising": p2_strict_rising,
     "trend_max_last": trend_max_last,
+    "dip_protect_max_parity": dip_protect_max_parity,
+    "dip_protect_prev_avg": dip_protect_prev_avg,
     "max_drop": max_drop,
     "trend_window": trend_window,
     "min_consec_drops": min_consec_drops,
